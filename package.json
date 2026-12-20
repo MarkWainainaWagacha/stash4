@@ -1,0 +1,23 @@
+{
+  "name": "pakakumi-firebase-spark-vercel",
+  "private": true,
+  "version": "1.2.0",
+  "scripts": {
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "deploy": "npm run build && firebase deploy --only firestore:rules,firestore:indexes,hosting",
+    "emulators": "firebase emulators:start --only auth,firestore",
+    "vercel-build": "npm run build",
+    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  },
+  "devDependencies": {
+    "@vercel/node": "^5.0.0",
+    "typescript": "~5.6.2"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
