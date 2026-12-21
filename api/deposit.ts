@@ -3,7 +3,7 @@ import { applyCors } from './_lib/cors';
 import { FieldValue, getAdminDb, verifyBearerUser } from './_lib/firebaseAdmin';
 import { BluePayError, getBluePayConfig, missingBluePayEnv, mpesaStkPush } from './_lib/bluepay';
 
-const MIN_DEPOSIT = 10;
+const MIN_DEPOSIT = 5;
 const MAX_DEPOSIT = 20000;
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
