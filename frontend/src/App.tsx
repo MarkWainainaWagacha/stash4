@@ -24,8 +24,6 @@ import {
   ArrowUpRight,
   CircleHelp,
   LogOut,
-  PlusCircle,
-  ShieldCheck,
   Wallet,
   Zap,
 } from 'lucide-react';
@@ -39,7 +37,6 @@ import {
   multiplierAt,
   recordDemoCrash,
   startDemoRound,
-  topUpDemoCredits,
 } from './gameService';
 
 type WalletData = { balance?: number; cashBalance?: number; currency?: string };
@@ -92,10 +89,12 @@ export default function App() {
   const [roundState, setRoundState] = useState<
     'IDLE' | 'RUNNING' | 'CASHED_OUT' | 'CRASHED'
   >('IDLE');
+  const [countdown, setCountdown] = useState(0);
 
   const [payPanel, setPayPanel] = useState<null | 'deposit' | 'withdraw'>(null);
   const [payAmount, setPayAmount] = useState('');
   const settlingRef = useRef(false);
+  const hadActiveRef = useRef(false);
 
   const showNotice = (
     message: string,
@@ -198,6 +197,85 @@ export default function App() {
 
     return () => window.clearInterval(timer);
   }, [active, roundState, autoCashout, user]);
+
+  // Keep the crash graph continuously running like a live round feed even when not betting
+  useEffect(() => {
+    if (!user) {
+      hadActiveRef.current = false;
+      return;
+    }
+    if (active) {
+      hadActiveRef.current = true;
+      return;
+    }
+
+    const justFinishedRound = hadActiveRef.current;
+    hadActiveRef.current = false;
+
+    let cancelled = false;
+    let phase: 'COUNTDOWN' | 'FLYING' | 'PAUSE' = justFinishedRound ? 'PAUSE' : 'COUNTDOWN';
+    let phaseStart = Date.now();
+    let ambientCrash = 1 + Math.random() * 3.5;
+
+    const pickCrash = () => {
+      const r = Math.random();
+      if (r < 0.08) return 1.0 + Math.random() * 0.25;
+      return Math.min(25, Math.max(1.15, Math.floor((0.9 / Math.max(0.03, 1 - r)) * 100) / 100));
+    };
+
+    ambientCrash = pickCrash();
+    if (!justFinishedRound) {
+      setMultiplier(1);
+      setRoundState('IDLE');
+      setCountdown(3);
+    }
+
+    const timer = window.setInterval(() => {
+      if (cancelled) return;
+      const now = Date.now();
+      const elapsed = now - phaseStart;
+
+      if (phase === 'COUNTDOWN') {
+        const left = Math.max(0, Math.ceil((3000 - elapsed) / 1000));
+        setCountdown(left);
+        if (elapsed >= 3000) {
+          phase = 'FLYING';
+          phaseStart = now;
+          ambientCrash = pickCrash();
+          setCountdown(0);
+          setMultiplier(1);
+          setRoundState('RUNNING');
+        }
+        return;
+      }
+
+      if (phase === 'FLYING') {
+        const m = Math.max(1, multiplierAt(elapsed));
+        if (m >= ambientCrash) {
+          setMultiplier(ambientCrash);
+          setRoundState('CRASHED');
+          phase = 'PAUSE';
+          phaseStart = now;
+          return;
+        }
+        setMultiplier(m);
+        return;
+      }
+
+      if (elapsed >= 2200) {
+        phase = 'COUNTDOWN';
+        phaseStart = now;
+        setMultiplier(1);
+        setRoundState('IDLE');
+        setCountdown(3);
+      }
+    }, 60);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [user, active]);
 
   const switchAuthMode = (next: AuthMode) => {
     setAuthMode(next);
@@ -413,6 +491,7 @@ export default function App() {
       setBalance(res.balance);
       setActive(res.game);
       setMultiplier(1);
+      setCountdown(0);
       setRoundState('RUNNING');
       showNotice('Round started. Cash out before the crash.', 'info');
     } catch (err) {
@@ -445,22 +524,6 @@ export default function App() {
     }
   };
 
-  const addDemoCredits = async () => {
-    if (!user || busy) return;
-    setBusy(true);
-    try {
-      const next = await topUpDemoCredits(user.uid);
-      setBalance(next);
-      showNotice(
-        `Added ${money(DEMO_SETTINGS.topUpAmount)} demo credits.`,
-        'success'
-      );
-    } catch (err) {
-      showNotice((err as Error).message, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const submitPayment = async () => {
     if (!user || !payPanel || !API_URL) return;
@@ -516,10 +579,10 @@ export default function App() {
       <main className="auth-shell">
         <div className="brand">
           <span className="brand-mark">P</span>
-          <span>PAKAKUMI</span>
+          <span>PAKAKUMI STASH4</span>
         </div>
         <section className="auth-card">
-          <div className="eyebrow">PAA · CRASH GAME (SPARK FREE PLAN)</div>
+          <div className="eyebrow">PAA · CRASH GAME</div>
           <h1>
             {authMode === 'register'
               ? 'Create your account'
@@ -673,10 +736,7 @@ export default function App() {
             </p>
           )}
 
-          <p className="tiny">
-            18+ only. Demo build running on Firebase Spark (free tier). No SMS
-            charges.
-          </p>
+          <p className="tiny">18+ only.</p>
         </section>
       </main>
     );
@@ -687,17 +747,16 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">P</span>
-          <span>PAKAKUMI</span>
-          <span className="demo-tag">SPARK DEMO</span>
+          <span>PAKAKUMI STASH4</span>
         </div>
         <div className="top-actions">
           <div className="balance">
             <Wallet size={16} />
             <span>
-              {money(balance)} <small>demo CR</small>
+              {money(balance)} <small>CR</small>
             </span>
           </div>
-          <div className="balance cash-balance" title="BluePay cash wallet">
+          <div className="balance cash-balance" title="Cash wallet">
             <Wallet size={16} />
             <span>{money(cashBalance)} <small>KES cash</small></span>
           </div>
@@ -715,16 +774,13 @@ export default function App() {
         <section className="main-column">
           <div className="page-heading">
             <div>
-              <div className="eyebrow">DEMO GAME ROOM</div>
+              <div className="eyebrow">GAME ROOM</div>
               <h1>
                 Paa <span>Crash</span>
               </h1>
               <p className="muted">
                 Watch the multiplier climb. Cash out before it crashes.
               </p>
-            </div>
-            <div className="live-pill">
-              <i /> {API_URL ? 'BLUEPAY M-PESA · 10% EDGE' : '10% HOUSE EDGE · DEMO'}
             </div>
           </div>
 
@@ -740,7 +796,7 @@ export default function App() {
                     ? 'CASHED OUT'
                     : roundState === 'CRASHED'
                       ? 'ROUND ENDED'
-                      : 'READY'}
+                      : countdown > 0 ? `NEXT ROUND IN ${countdown}s` : 'READY'}
               </span>
             </div>
 
@@ -780,7 +836,7 @@ export default function App() {
                       ? 'CRASHED'
                       : roundState === 'CASHED_OUT'
                         ? 'WIN SECURED'
-                        : 'PLACE YOUR DEMO BET'}
+                        : countdown > 0 ? `LAUNCHING IN ${countdown}s · PLACE YOUR BET` : 'PLACE YOUR BET'}
                 </span>
               </div>
             </div>
@@ -788,7 +844,7 @@ export default function App() {
             <div className="game-controls">
               <div className="control-grid">
                 <div className="field">
-                  <label>DEMO STAKE</label>
+                  <label>STAKE</label>
                   <div className="stake-input">
                     <input
                       type="number"
@@ -853,7 +909,7 @@ export default function App() {
                   onClick={play}
                 >
                   <Zap size={17} />
-                  {busy ? 'PLEASE WAIT' : 'START DEMO ROUND'}
+                  {busy ? 'PLEASE WAIT' : 'START ROUND'}
                 </button>
                 <button
                   className="cash-btn"
@@ -873,8 +929,7 @@ export default function App() {
                       : ''
                 }`}
               >
-                {notice ||
-                  'Demo credits have no cash value and cannot be withdrawn.'}
+                {notice}
               </div>
             </div>
           </section>
@@ -910,14 +965,11 @@ export default function App() {
           <section className="side-card">
             <div className="side-title">
               <Wallet size={17} />
-              <h3>Demo wallet</h3>
+              <h3>Wallet</h3>
             </div>
             <div className="wallet-amount">
               {money(balance)} <small>CR</small>
             </div>
-            <p className="muted small">
-              Free demo credits · no monetary value
-            </p>
             <div className="wallet-actions">
               <button
                 type="button"
@@ -976,44 +1028,6 @@ export default function App() {
                 </button>
               </div>
             )}
-            <button
-              type="button"
-              className="topup-btn"
-              disabled={busy || !!active}
-              onClick={addDemoCredits}
-            >
-              <PlusCircle size={15} /> Add {DEMO_SETTINGS.topUpAmount} demo
-              credits
-            </button>
-            {!PAYMENTS_ENABLED && (
-              <div className="disabled-note">
-                Connect your Vercel API URL (VITE_API_URL) in GitHub Variables to
-                enable BluePay M-Pesa deposits &amp; withdrawals.
-              </div>
-            )}
-          </section>
-
-          <section className="side-card">
-            <div className="side-title">
-              <ShieldCheck size={17} />
-              <h3>Hosting plan</h3>
-            </div>
-            <div className="security-row">
-              <span>Firebase plan</span>
-              <b className="ok">Spark (Free)</b>
-            </div>
-            <div className="security-row">
-              <span>Login</span>
-              <b className="ok">Phone + Password</b>
-            </div>
-            <div className="security-row">
-              <span>Password reset</span>
-              <b className="ok">Recovery email</b>
-            </div>
-            <div className="security-row">
-              <span>SMS OTP cost</span>
-              <b className="ok">Free (none used)</b>
-            </div>
           </section>
 
           <section className="side-card help-card">
@@ -1022,22 +1036,18 @@ export default function App() {
               <h3>How to play</h3>
             </div>
             <ol>
-              <li>Choose your demo stake.</li>
+              <li>Choose your stake.</li>
               <li>Start a round and watch the multiplier.</li>
               <li>Cash out before the hidden crash point.</li>
               <li>If the crash happens first, your stake is lost.</li>
             </ol>
           </section>
 
-          <p className="responsible">
-            For demonstration and software testing only. Runs on Firebase Spark
-            (no billing account needed).
-          </p>
         </aside>
       </main>
 
       <footer>
-        PAKAKUMI © 2026 <span>·</span> SPARK PLAN BUILD · DEMO CREDITS ONLY
+        PAKAKUMI STASH4 © 2026
       </footer>
     </div>
   );
