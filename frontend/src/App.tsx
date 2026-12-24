@@ -76,13 +76,11 @@ export default function App() {
 
   const [balance, setBalance] = useState(0);
   const [cashBalance, setCashBalance] = useState(0);
-  const [stakeInput, setStakeInput] = useState('10');
-  const stake = Number(stakeInput);
+  const [stake, setStake] = useState(10);
   const [autoCashout, setAutoCashout] = useState('2.00');
   const [multiplier, setMultiplier] = useState(1);
   const [active, setActive] = useState<ActiveGame | null>(null);
   const [history, setHistory] = useState<Round[]>([]);
-  const [liveRounds, setLiveRounds] = useState<Round[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [noticeTone, setNoticeTone] = useState<'info' | 'success' | 'error'>(
@@ -166,15 +164,6 @@ export default function App() {
           `Crashed at ${active.crashPoint.toFixed(2)}x. Your stake was lost.`,
           'error'
         );
-        setLiveRounds((prev) => [
-          {
-            id: `live_${Date.now()}`,
-            result: 'CRASHED',
-            multiplier: active.crashPoint,
-            createdAt: { seconds: Math.floor(Date.now() / 1000) },
-          },
-          ...prev,
-        ].slice(0, 12));
         recordDemoCrash(user.uid, active).catch(() => {});
         return;
       }
@@ -194,7 +183,7 @@ export default function App() {
             showNotice(
               `Auto cash-out: ${res.multiplier.toFixed(2)}x · +${money(
                 res.payout
-              )} KES`,
+              )} CR`,
               'success'
             );
           })
@@ -263,18 +252,8 @@ export default function App() {
       if (phase === 'FLYING') {
         const m = Math.max(1, multiplierAt(elapsed));
         if (m >= ambientCrash) {
-          const finalCrash = Math.round(ambientCrash * 100) / 100;
-          setMultiplier(finalCrash);
+          setMultiplier(ambientCrash);
           setRoundState('CRASHED');
-          setLiveRounds((prev) => [
-            {
-              id: `live_${now}`,
-              result: finalCrash >= 2 ? 'CASHED_OUT' : 'CRASHED',
-              multiplier: finalCrash,
-              createdAt: { seconds: Math.floor(now / 1000) },
-            },
-            ...prev,
-          ].slice(0, 12));
           phase = 'PAUSE';
           phaseStart = now;
           return;
@@ -505,10 +484,6 @@ export default function App() {
 
   const play = async () => {
     if (!user || busy || active) return;
-    if (!Number.isFinite(stake) || stake < DEMO_SETTINGS.minStake || stake > DEMO_SETTINGS.maxStake) {
-      showNotice(`Enter a stake between ${DEMO_SETTINGS.minStake} and ${DEMO_SETTINGS.maxStake}.`, 'error');
-      return;
-    }
     setBusy(true);
     showNotice('');
     try {
@@ -537,7 +512,7 @@ export default function App() {
       setRoundState('CASHED_OUT');
       setActive(null);
       showNotice(
-        `Cashed out at ${res.multiplier.toFixed(2)}x · +${money(res.payout)} KES`,
+        `Cashed out at ${res.multiplier.toFixed(2)}x · +${money(res.payout)} CR`,
         'success'
       );
     } catch (err) {
@@ -775,9 +750,15 @@ export default function App() {
           <span>PAKAKUMI STASH4</span>
         </div>
         <div className="top-actions">
-          <div className="balance cash-balance" title="Wallet">
+          <div className="balance">
             <Wallet size={16} />
-            <span>{money(cashBalance)} <small>KES</small></span>
+            <span>
+              {money(balance)} <small>CR</small>
+            </span>
+          </div>
+          <div className="balance cash-balance" title="Cash wallet">
+            <Wallet size={16} />
+            <span>{money(cashBalance)} <small>KES cash</small></span>
           </div>
           <button
             className="icon-btn"
@@ -866,25 +847,30 @@ export default function App() {
                   <label>STAKE</label>
                   <div className="stake-input">
                     <input
-                      type="text"
-                      inputMode="decimal"
-                      value={stakeInput}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw === '' || /^\d*(\.\d{0,2})?$/.test(raw)) {
-                          setStakeInput(raw);
-                        }
-                      }}
-                      placeholder="10"
+                      type="number"
+                      min={DEMO_SETTINGS.minStake}
+                      max={DEMO_SETTINGS.maxStake}
+                      value={stake}
+                      onChange={(e) =>
+                        setStake(
+                          Math.max(
+                            DEMO_SETTINGS.minStake,
+                            Math.min(
+                              DEMO_SETTINGS.maxStake,
+                              Number(e.target.value)
+                            )
+                          )
+                        )
+                      }
                     />
-                    <span>KES</span>
+                    <span>CR</span>
                   </div>
                   <div className="quick-stakes">
                     {[10, 25, 50, 100].map((v) => (
                       <button
                         key={v}
                         type="button"
-                        onClick={() => setStakeInput(String(v))}
+                        onClick={() => setStake(v)}
                         className={stake === v ? 'selected' : ''}
                       >
                         {v}
@@ -916,8 +902,6 @@ export default function App() {
                   disabled={
                     busy ||
                     !!active ||
-                    stakeInput === '' ||
-                    !Number.isFinite(stake) ||
                     stake < DEMO_SETTINGS.minStake ||
                     stake > DEMO_SETTINGS.maxStake ||
                     stake > balance
@@ -956,13 +940,11 @@ export default function App() {
                 <h2>Recent rounds</h2>
                 <p className="muted">Latest round results</p>
               </div>
-              <span className="history-count">
-                {Math.min(12, [...liveRounds, ...history].length)} rounds
-              </span>
+              <span className="history-count">{history.length} rounds</span>
             </div>
             <div className="round-list">
-              {[...liveRounds, ...history].slice(0, 12).length ? (
-                [...liveRounds, ...history].slice(0, 12).map((r) => (
+              {history.length ? (
+                history.map((r) => (
                   <div className="round-chip" key={r.id}>
                     <span
                       className={
@@ -973,7 +955,7 @@ export default function App() {
                   </div>
                 ))
               ) : (
-                <p className="empty">Latest rounds will appear here.</p>
+                <p className="empty">Your recent rounds will appear here.</p>
               )}
             </div>
           </section>
@@ -986,7 +968,7 @@ export default function App() {
               <h3>Wallet</h3>
             </div>
             <div className="wallet-amount">
-              {money(cashBalance)} <small>KES</small>
+              {money(balance)} <small>CR</small>
             </div>
             <div className="wallet-actions">
               <button
