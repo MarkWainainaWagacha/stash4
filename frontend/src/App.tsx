@@ -1,4 +1,3 @@
-import HowToWinDemo from './HowToWinDemo';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
@@ -30,6 +29,7 @@ import {
 } from 'lucide-react';
 import { auth, db } from './firebase';
 import { normalizeKenyanPhone } from './phone';
+import HowToWinDemo from './HowToWinDemo';
 const MIN_STAKE = 5;
 const MAX_STAKE = 5000;
 const GROWTH_RATE = 0.12;
@@ -74,6 +74,7 @@ const maskEmail = (raw: string) => {
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [showIntro, setShowIntro] = useState(true);
   const [authMode, setAuthMode] = useState<AuthMode>('login');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -703,7 +704,7 @@ export default function App() {
     [multiplier]
   );
 
-  if (!user) {
+  if (showIntro) {
     return (
       <main className="auth-shell">
         <div className="brand">
@@ -711,6 +712,33 @@ export default function App() {
           <span>PAKAKUMI STASH4</span>
         </div>
         <HowToWinDemo />
+        <button
+          type="button"
+          className="primary"
+          onClick={() => setShowIntro(false)}
+          style={{
+            width: '100%',
+            maxWidth: 420,
+            margin: '0 auto',
+            padding: '14px 18px',
+            fontSize: 15,
+            fontWeight: 800,
+            borderRadius: 12,
+          }}
+        >
+          {user ? 'CONTINUE TO GAME' : 'REGISTER / SIGN IN'}
+        </button>
+      </main>
+    );
+  }
+
+  if (!user) {
+    return (
+      <main className="auth-shell">
+        <div className="brand">
+          <span className="brand-mark">P</span>
+          <span>PAKAKUMI STASH4</span>
+        </div>
         <section className="auth-card">
           <div className="eyebrow">PAA · CRASH GAME</div>
           <h1>
