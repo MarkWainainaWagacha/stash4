@@ -1,3 +1,4 @@
+import HowToWinDemo from './HowToWinDemo';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
@@ -709,6 +710,7 @@ export default function App() {
           <span className="brand-mark">P</span>
           <span>PAKAKUMI STASH4</span>
         </div>
+        <HowToWinDemo />
         <section className="auth-card">
           <div className="eyebrow">PAA · CRASH GAME</div>
           <h1>
