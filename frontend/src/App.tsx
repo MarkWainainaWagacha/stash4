@@ -29,17 +29,23 @@ import {
 } from 'lucide-react';
 import { auth, db } from './firebase';
 import { normalizeKenyanPhone } from './phone';
-import {
-  ActiveGame,
-  cashOutDemoRound,
-  DEMO_SETTINGS,
-  ensureDemoWallet,
-  multiplierAt,
-  recordDemoCrash,
-  startDemoRound,
-} from './gameService';
+const MIN_STAKE = 5;
+const MAX_STAKE = 5000;
+const GROWTH_RATE = 0.12;
 
-type WalletData = { balance?: number; cashBalance?: number; currency?: string };
+type LiveGame = {
+  gameId: string;
+  stake: number;
+  startedAt: number;
+  growthRate: number;
+};
+
+const multiplierAt = (elapsedMs: number, rate = GROWTH_RATE) => {
+  const seconds = Math.max(0, elapsedMs / 1000);
+  return Math.max(1, Math.floor(Math.exp(rate * seconds) * 100) / 100);
+};
+
+type WalletData = { cashBalance?: number; currency?: string };
 type Round = {
   id: string;
   result?: 'CASHED_OUT' | 'CRASHED';
@@ -74,13 +80,12 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [adult, setAdult] = useState(false);
 
-  const [balance, setBalance] = useState(0);
   const [cashBalance, setCashBalance] = useState(0);
   const [stakeInput, setStakeInput] = useState('10');
   const stake = Number(stakeInput);
   const [autoCashout, setAutoCashout] = useState('2.00');
   const [multiplier, setMultiplier] = useState(1);
-  const [active, setActive] = useState<ActiveGame | null>(null);
+  const [active, setActive] = useState<LiveGame | null>(null);
   const [history, setHistory] = useState<Round[]>([]);
   const [liveRounds, setLiveRounds] = useState<Round[]>([]);
   const [busy, setBusy] = useState(false);
@@ -114,17 +119,12 @@ export default function App() {
       doc(db, 'users', user.uid),
       (snap) => {
         const data = snap.data() as WalletData | undefined;
-        setBalance(typeof data?.balance === 'number' ? data.balance : 0);
         setCashBalance(typeof data?.cashBalance === 'number' ? data.cashBalance : 0);
       },
       (err) => {
         showNotice(`Could not read wallet: ${err.message}`, 'error');
       }
     );
-
-    ensureDemoWallet(user.uid, { email: user.email })
-      .then((res) => setBalance(res.balance))
-      .catch((e) => showNotice((e as Error).message, 'error'));
 
     return unsub;
   }, [user]);
@@ -154,47 +154,73 @@ export default function App() {
     const timer = window.setInterval(() => {
       if (settlingRef.current) return;
       const elapsed = Date.now() - active.startedAt;
-      const m = Math.max(1, multiplierAt(elapsed));
-
-      if (m >= active.crashPoint) {
-        settlingRef.current = true;
-        window.clearInterval(timer);
-        setMultiplier(active.crashPoint);
-        setRoundState('CRASHED');
-        setActive(null);
-        showNotice(
-          `Crashed at ${active.crashPoint.toFixed(2)}x. Your stake was lost.`,
-          'error'
-        );
-        setLiveRounds((prev) => [
-          {
-            id: `live_${Date.now()}`,
-            result: 'CRASHED',
-            multiplier: active.crashPoint,
-            createdAt: { seconds: Math.floor(Date.now() / 1000) },
-          },
-          ...prev,
-        ].slice(0, 12));
-        recordDemoCrash(user.uid, active).catch(() => {});
-        return;
-      }
-
+      const m = multiplierAt(elapsed, active.growthRate);
       setMultiplier(m);
 
       const target = Number(autoCashout);
-      if (target >= 1.01 && m >= target) {
+      if (target >= 1.01 && m >= target && API_URL) {
         settlingRef.current = true;
         window.clearInterval(timer);
-        cashOutDemoRound(user.uid, active, target)
-          .then((res) => {
-            setBalance(res.balance);
-            setMultiplier(res.multiplier);
+        user
+          .getIdToken()
+          .then((token) =>
+            fetch(`${API_URL}/api/cashout`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                gameId: active.gameId,
+                targetMultiplier: target,
+              }),
+            })
+          )
+          .then(async (resp) => {
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) {
+              throw new Error(data.error || 'Cash-out failed.');
+            }
+            if (typeof data.cashBalance === 'number') {
+              setCashBalance(data.cashBalance);
+            }
+            if (data.status === 'CRASHED') {
+              const cp = Number(data.crashPoint || 1);
+              setMultiplier(cp);
+              setRoundState('CRASHED');
+              setActive(null);
+              setLiveRounds((prev) =>
+                [
+                  {
+                    id: active.gameId,
+                    result: 'CRASHED' as const,
+                    multiplier: cp,
+                    createdAt: { seconds: Math.floor(Date.now() / 1000) },
+                  },
+                  ...prev,
+                ].slice(0, 12)
+              );
+              showNotice(`Crashed at ${cp.toFixed(2)}x. Your stake was lost.`, 'error');
+              return;
+            }
+            const fm = Number(data.multiplier || target);
+            const payout = Number(data.payout || 0);
+            setMultiplier(fm);
             setRoundState('CASHED_OUT');
             setActive(null);
+            setLiveRounds((prev) =>
+              [
+                {
+                  id: active.gameId,
+                  result: 'CASHED_OUT' as const,
+                  multiplier: fm,
+                  createdAt: { seconds: Math.floor(Date.now() / 1000) },
+                },
+                ...prev,
+              ].slice(0, 12)
+            );
             showNotice(
-              `Auto cash-out: ${res.multiplier.toFixed(2)}x · +${money(
-                res.payout
-              )} KES`,
+              `Auto cash-out: ${fm.toFixed(2)}x · +${money(payout)} KES`,
               'success'
             );
           })
@@ -269,7 +295,7 @@ export default function App() {
           setLiveRounds((prev) => [
             {
               id: `live_${now}`,
-              result: finalCrash >= 2 ? 'CASHED_OUT' : 'CRASHED',
+              result: (finalCrash >= 2 ? 'CASHED_OUT' : 'CRASHED') as Round['result'],
               multiplier: finalCrash,
               createdAt: { seconds: Math.floor(now / 1000) },
             },
@@ -439,10 +465,18 @@ export default function App() {
             email: cleanEmail,
             createdAt: serverTimestamp(),
           }),
-          ensureDemoWallet(cred.user.uid, {
-            email: cleanEmail,
-            phone: phone254,
-          }),
+          setDoc(
+            doc(db, 'users', cred.user.uid),
+            {
+              uid: cred.user.uid,
+              email: cleanEmail,
+              phone: phone254,
+              currency: 'KES',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ),
         ]);
       } catch (err) {
         const code = (err as { code?: string }).code || '';
@@ -505,16 +539,39 @@ export default function App() {
 
   const play = async () => {
     if (!user || busy || active) return;
-    if (!Number.isFinite(stake) || stake < DEMO_SETTINGS.minStake || stake > DEMO_SETTINGS.maxStake) {
-      showNotice(`Enter a stake between ${DEMO_SETTINGS.minStake} and ${DEMO_SETTINGS.maxStake}.`, 'error');
+    if (!API_URL) {
+      showNotice('Game server URL is not configured.', 'error');
+      return;
+    }
+    if (!Number.isFinite(stake) || stake < MIN_STAKE || stake > MAX_STAKE) {
+      showNotice(`Enter a stake between ${MIN_STAKE} and ${MAX_STAKE} KES.`, 'error');
       return;
     }
     setBusy(true);
     showNotice('');
     try {
-      const res = await startDemoRound(user.uid, stake);
-      setBalance(res.balance);
-      setActive(res.game);
+      const token = await user.getIdToken();
+      const resp = await fetch(`${API_URL}/api/bet`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ stake }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || 'Could not start round.');
+      }
+      if (typeof data.cashBalance === 'number') {
+        setCashBalance(data.cashBalance);
+      }
+      setActive({
+        gameId: String(data.gameId),
+        stake: Number(data.stake || stake),
+        startedAt: Number(data.startedAt || Date.now()),
+        growthRate: Number(data.growthRate || GROWTH_RATE),
+      });
       setMultiplier(1);
       setCountdown(0);
       setRoundState('RUNNING');
@@ -527,17 +584,63 @@ export default function App() {
   };
 
   const cash = async () => {
-    if (!user || !active || busy || settlingRef.current) return;
+    if (!user || !active || busy || settlingRef.current || !API_URL) return;
     settlingRef.current = true;
     setBusy(true);
     try {
-      const res = await cashOutDemoRound(user.uid, active);
-      setBalance(res.balance);
-      setMultiplier(res.multiplier);
+      const token = await user.getIdToken();
+      const resp = await fetch(`${API_URL}/api/cashout`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ gameId: active.gameId }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || 'Cash-out failed.');
+      }
+      if (typeof data.cashBalance === 'number') {
+        setCashBalance(data.cashBalance);
+      }
+      if (data.status === 'CRASHED') {
+        const cp = Number(data.crashPoint || 1);
+        setMultiplier(cp);
+        setRoundState('CRASHED');
+        setActive(null);
+        setLiveRounds((prev) =>
+          [
+            {
+              id: active.gameId,
+              result: 'CRASHED' as const,
+              multiplier: cp,
+              createdAt: { seconds: Math.floor(Date.now() / 1000) },
+            },
+            ...prev,
+          ].slice(0, 12)
+        );
+        showNotice(`Crashed at ${cp.toFixed(2)}x. Your stake was lost.`, 'error');
+        return;
+      }
+      const fm = Number(data.multiplier || 1);
+      const payout = Number(data.payout || 0);
+      setMultiplier(fm);
       setRoundState('CASHED_OUT');
       setActive(null);
+      setLiveRounds((prev) =>
+        [
+          {
+            id: active.gameId,
+            result: 'CASHED_OUT' as const,
+            multiplier: fm,
+            createdAt: { seconds: Math.floor(Date.now() / 1000) },
+          },
+          ...prev,
+        ].slice(0, 12)
+      );
       showNotice(
-        `Cashed out at ${res.multiplier.toFixed(2)}x · +${money(res.payout)} KES`,
+        `Cashed out at ${fm.toFixed(2)}x · +${money(payout)} KES`,
         'success'
       );
     } catch (err) {
@@ -918,9 +1021,9 @@ export default function App() {
                     !!active ||
                     stakeInput === '' ||
                     !Number.isFinite(stake) ||
-                    stake < DEMO_SETTINGS.minStake ||
-                    stake > DEMO_SETTINGS.maxStake ||
-                    stake > balance
+                    stake < MIN_STAKE ||
+                    stake > MAX_STAKE ||
+                    stake > cashBalance
                   }
                   onClick={play}
                 >
